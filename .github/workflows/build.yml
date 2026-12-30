@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: تنزيل ملفات المشروع
+      - name: تنزيل ملفات المستودع
         uses: actions/checkout@v4
 
       - name: إعداد Java 17
@@ -25,16 +25,31 @@ jobs:
           packages: platform-tools
 
       - name: تثبيت حزم Android
-        run: sdkmanager "platforms;android-36" "build-tools;36.0.0"
+        run: |
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
 
       - name: إعداد Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.11.1'
 
+      - name: فك ضغط المشروع
+        run: |
+          mkdir -p "$RUNNER_TEMP/android-project"
+
+          unzip -q "artifact (6).zip" \
+            -d "$RUNNER_TEMP/android-project"
+
+          if [ ! -f "$RUNNER_TEMP/android-project/settings.gradle.kts" ]; then
+            echo "خطأ: لم أجد settings.gradle.kts داخل ملف ZIP."
+            exit 1
+          fi
+
       - name: تجهيز المشروع
+        working-directory: ${{ runner.temp }}/android-project
         run: |
           rm -f local.properties
+
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair \
               -keystore debug.keystore \
@@ -44,14 +59,26 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US" \
               -keyalg RSA \
               -keysize 2048 \
-              -validity 10000
+              -validity 10000 \
+              -noprompt
           fi
 
       - name: بناء التطبيق
-        run: gradle :app:assembleDebug
+        working-directory: ${{ runner.temp }}/android-project
+        run: |
+          if [ -f gradlew ] && \
+             [ -f gradle/wrapper/gradle-wrapper.jar ] && \
+             [ -f gradle/wrapper/gradle-wrapper.properties ]; then
+            chmod +x gradlew
+            ./gradlew :app:assembleDebug
+          else
+            echo "ملفات Gradle Wrapper غير مكتملة؛ سأستخدم Gradle المثبت."
+            gradle :app:assembleDebug
+          fi
 
       - name: حفظ ملف APK
         uses: actions/upload-artifact@v4
         with:
           name: Hamed-Data-Transfer-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ runner.temp }}/android-project/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
